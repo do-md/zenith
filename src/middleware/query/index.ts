@@ -1,3 +1,4 @@
+import { isReadingServerSnapshot } from "../../core/serverSnapshot";
 import { ZenithStore } from "@do-md/zenith";
 
 export enum FetcherState {
@@ -230,12 +231,19 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
             } as QueryRef;
         }
 
+        // Query refs have their own state, outside the host store. Keep constructor
+        // values separately: target entries are replaced as live results arrive.
+        const serverRefs = { ...queryRefs };
+
         // 使用 Proxy 拦截属性访问，实现懒加载
         return new Proxy(queryRefs, {
             get(target, prop: string) {
                 if (typeof prop !== "string" || !(prop in definitions)) {
                     return target[prop];
                 }
+
+                // SSR/hydration reads are pure: no fetching, deps invalidation or live data.
+                if (isReadingServerSnapshot()) return serverRefs[prop];
 
                 const config = definitions[prop];
                 const {

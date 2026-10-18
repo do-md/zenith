@@ -248,3 +248,20 @@ Configure `tsconfig.json` to support decorators:
 ## 📄 License
 
 MIT © [Jayden Wang](https://github.com/do-md)
+
+### Server rendering and delayed hydration
+
+`useStoreSelector` reads the constructor `initialState` during SSR **and** hydration,
+including consumers that first hydrate after live updates. After hydration React
+subscribes to the current state normally. Getters and synchronous read methods run
+in the same initial read scope; `@memo` keeps separate initial and live caches.
+`withQuery` returns stable Idle refs during that scope without fetching; live query
+results remain available to client renders.
+
+Pass the same deterministic constructor data on server and client (serialize any
+server-loaded data into provider props). Updates made with `produce` before SSR are
+live updates, not a replacement for constructor data. Non-state fields used by a
+selector must also have matching initial values. Selectors must be pure synchronous
+reads, and derived object/array getters should use `@memo`, as for client rendering.
+Use one store instance per server request; the library does not serialize data or
+isolate a global mutable store across requests.

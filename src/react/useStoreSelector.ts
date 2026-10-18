@@ -1,4 +1,6 @@
-import { useDebugValue, useEffect, useSyncExternalStore } from "react";
+import { useDebugValue, useSyncExternalStore } from "react";
+
+import { readServerSnapshot } from "../core/serverSnapshot";
 
 import { BaseStore } from "../core/BaseStore";
 
@@ -9,7 +11,7 @@ export function useStoreSelector<S extends BaseStore<any>, TReturn>(
   const slice = useSyncExternalStore(
     store.subscribe,
     () => selector(store),
-    () => selector(store),
+    () => readServerSnapshot(() => selector(store)),
   );
   useDebugValue(slice);
   return slice;

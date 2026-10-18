@@ -1,3 +1,4 @@
+import { isReadingServerSnapshot } from "./serverSnapshot";
 import { BaseStore } from "./BaseStore";
 
 type MemoCacheEntry = {
@@ -7,6 +8,8 @@ type MemoCacheEntry = {
 
 // Modified cache structure: use store + propertyName as key
 const memoCache = new WeakMap<object, Map<string, MemoCacheEntry>>();
+
+const serverMemoCache = new WeakMap<object, Map<string, MemoCacheEntry>>();
 
 export function createMemo<T extends BaseStore<any>>() {
   return (getDeps: (self: T) => any[]) => memo<T>(getDeps);
@@ -38,10 +41,11 @@ export function memo<T extends BaseStore<any>>(getDeps: (self: T) => any[]) {
 
     descriptor.get = function () {
       const store = this as T;
-      let storeMap = memoCache.get(store);
+      const cache = isReadingServerSnapshot() ? serverMemoCache : memoCache;
+      let storeMap = cache.get(store);
       if (!storeMap) {
         storeMap = new Map();
-        memoCache.set(store, storeMap);
+        cache.set(store, storeMap);
       }
 
       const deps = getDeps.call(store, store);

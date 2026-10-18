@@ -1,3 +1,4 @@
+import { isReadingServerSnapshot } from "./serverSnapshot";
 import { produce, applyPatches, Patch } from "immer";
 
 export class BaseStore<T extends object> {
@@ -18,7 +19,7 @@ export class BaseStore<T extends object> {
   }
 
   public get state() {
-    return this._state;
+    return isReadingServerSnapshot() ? this._initialState : this._state;
   }
 
   public subscribe = (listener: (newState: T, prevState: T) => void) => {
