@@ -9,3 +9,5 @@ export { createReactStore } from './react/createStore';
 
 // Types
 export type { ExtractState } from './type';
+
+export type { StoreSnapshot } from './core/serverSnapshot';

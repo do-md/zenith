@@ -14,27 +14,30 @@ class Counter extends BaseStore<{ count: number }> {
 }
 
 describe('SSR read scope', () => {
-  it('uses constructor data even before the first selector read and restores live reads', () => {
+  it('captures prepared data before the first delayed selector and restores live reads', () => {
     const s = new Counter(3);
+    s.increment();
+    s.captureSnapshot();
     s.increment();
     const live = s.values;
     const initial = readServerSnapshot(() => {
-      expect(s.read()).toBe(3);
-      expect(s.doubled).toBe(6);
+      expect(s.read()).toBe(4);
+      expect(s.doubled).toBe(8);
       expect(s.increment).toBe(s.increment);
       return s.values;
     });
-    expect(initial).toEqual([6]);
+    expect(initial).toEqual([8]);
     expect(readServerSnapshot(() => s.values)).toBe(initial);
     expect(s.values).toBe(live);
-    expect(s.state.count).toBe(4);
+    expect(s.state.count).toBe(5);
     s.increment();
-    expect(s.values).toEqual([10]);
+    expect(s.values).toEqual([12]);
     expect(readServerSnapshot(() => s.values)).toBe(initial);
   });
 
   it('restores nested scopes after errors without leaking across store instances', () => {
     const a = new Counter(1), b = new Counter(9);
+    a.captureSnapshot(); b.captureSnapshot();
     a.increment(); b.increment();
     expect(() => readServerSnapshot(() => {
       expect(a.read()).toBe(1);
@@ -50,6 +53,7 @@ describe('SSR read scope', () => {
     let calls = 0;
     const q = withQuery(s);
     const refs = q.define({ list: { fetcher: async () => { calls++; return ['loaded']; } } });
+    s.captureSnapshot();
     const initial = readServerSnapshot(() => refs.list);
     expect(calls).toBe(0);
     expect(initial.state).toBe('idle');
@@ -59,5 +63,29 @@ describe('SSR read scope', () => {
     expect(initial.data).toBeUndefined();
     expect(calls).toBe(1);
     expect(refs.list.data).toEqual(['loaded']);
+    const seed = JSON.parse(JSON.stringify(s.captureSnapshot()));
+    const client = new Counter(90); const cq = withQuery(client);
+    const cr = cq.define({ list: { fetcher: async () => ['wrong'] } });
+    client.hydrateSnapshot(seed);
+    expect(readServerSnapshot(() => cr.list.data)).toEqual(['loaded']);
   });
+  it('keeps distinct idle query refs and notifies after restoring a preloaded version', async () => {
+    const source = new Counter(); const sq = withQuery(source);
+    const sr = sq.define({ a: { fetcher: async () => ['seed'] }, b: { fetcher: async () => ['b'] } });
+    source.captureSnapshot();
+    expect(readServerSnapshot(() => sr.a.__querySymbol)).not.toBe(readServerSnapshot(() => sr.b.__querySymbol));
+    await sq.ensure(sr.a);
+    sq.mutate(sr.a, data => { data.push('server'); }); // transported host version 3
+    const client = new Counter(); const cq = withQuery(client);
+    let finish!: (value: string[]) => void;
+    const cr = cq.define({ a: { fetcher: () => new Promise<string[]>(resolve => { finish = resolve; }) }, b: { fetcher: async () => ['b'] } });
+    const pending = cq.ensure(cr.a); // client counter 2
+    client.hydrateSnapshot(JSON.parse(JSON.stringify(source.captureSnapshot())));
+    let notifications = 0; client.subscribe(() => { notifications++; });
+    finish(['live']); await pending; // previous counter+1 would equal transported 3
+    expect(notifications).toBe(1);
+    expect(cr.a.data).toEqual(['live']);
+    expect(readServerSnapshot(() => cr.a.data)).toEqual(['seed', 'server']);
+  });
+
 });

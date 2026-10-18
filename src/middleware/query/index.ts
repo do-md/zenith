@@ -177,6 +177,7 @@ type QueryRefs<T> = {
 
 export function withQuery<T extends object>(store: ZenithStore<T>) {
     const queryStore = new QueryStore();
+    store.registerSnapshotChild(queryStore);
 
     // 初始化 Symbol 映射
     let keyMap = symbolToKeyMap.get(store);
@@ -201,7 +202,9 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
     // 使用 __queryVersion 使 state 引用实际变化，避免空 produce 的无效通知
     let queryVersion = 0;
     queryStore.subscribe(() => {
-        queryVersion++;
+        // A transported bootstrap may already have a higher version. Never reuse
+        // it for the next update, or Immer would suppress the host notification.
+        queryVersion = Math.max(queryVersion, (store.state as any).__queryVersion ?? 0) + 1;
         store.produce((draft: any) => {
             draft.__queryVersion = queryVersion;
         });
@@ -231,9 +234,8 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
             } as QueryRef;
         }
 
-        // Query refs have their own state, outside the host store. Keep constructor
-        // values separately: target entries are replaced as live results arrive.
-        const serverRefs = { ...queryRefs };
+        // Cache immutable snapshot query states separately from mutable live refs.
+        const serverRefs = new Map<string, WeakMap<APIState, QueryRef>>();
 
         // 使用 Proxy 拦截属性访问，实现懒加载
         return new Proxy(queryRefs, {
@@ -242,8 +244,19 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
                     return target[prop];
                 }
 
-                // SSR/hydration reads are pure: no fetching, deps invalidation or live data.
-                if (isReadingServerSnapshot()) return serverRefs[prop];
+                // Pure SSR/hydration reads preserve PRELOADED data as well as idle.
+                // Do not run enabled/deps/fetcher here or mutate the live ref cache.
+                if (isReadingServerSnapshot()) {
+                    const state = queryStore.state.queryState[prop] ?? idleState;
+                    let refs = serverRefs.get(prop);
+                    if (!refs) serverRefs.set(prop, refs = new WeakMap());
+                    let ref = refs.get(state);
+                    if (!ref) {
+                        ref = { ...state, __querySymbol: target[prop].__querySymbol };
+                        refs.set(state, ref);
+                    }
+                    return ref;
+                }
 
                 const config = definitions[prop];
                 const {

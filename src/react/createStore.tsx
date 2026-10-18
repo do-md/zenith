@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, createElement } from "react";
+import type { StoreSnapshot } from "../core/serverSnapshot";
 import { BaseStore } from "../core/BaseStore";
 import { useStoreSelector } from "./useStoreSelector";
 
@@ -29,15 +30,24 @@ export function createReactStore<
      *  the tree. Captured once on mount — to switch stores, remount with a
      *  new `key`. */
     store?: TStore;
+    /** Server-prepared data, transferred by the host. Applied once before children
+     * render. Without this, server/client must perform the same initialization. */
+    snapshot?: StoreSnapshot<TStore["state"]>;
   };
 
   const StoreProvider = ({
     children,
     initialProps,
     store: externalStore,
+    snapshot,
   }: StoreProviderProps) => {
     const [store] = useState<TStore>(
-      () => externalStore ?? (new StoreClass(initialProps as TProps) as TStore),
+      () => {
+        const next = externalStore ?? (new StoreClass(initialProps as TProps) as TStore);
+        if (snapshot) next.hydrateSnapshot(snapshot);
+        else next.ensureServerSnapshot();
+        return next;
+      },
     );
     return createElement(StoreContext.Provider, { value: store }, children);
   };

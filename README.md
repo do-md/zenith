@@ -251,36 +251,52 @@ MIT © [Jayden Wang](https://github.com/do-md)
 
 ### Server rendering and delayed hydration
 
-`useStoreSelector` reads the constructor `initialState` during SSR **and** hydration,
-including consumers that first hydrate after live updates. After hydration React
-subscribes to the current state normally. Getters and synchronous read methods run
-in the same initial read scope; `@memo` keeps separate initial and live caches.
-`withQuery` returns stable Idle refs during that scope without fetching; live query
-results remain available to client renders.
+SSR preserves initialization: derived-constructor `produce`, pre-render `produce`,
+and preloaded `withQuery` results are data, not changes to discard. `initialState`
+continues to mean the base constructor argument; it is not the hydration snapshot.
 
-Pass the same deterministic constructor data on server and client (serialize any
-server-loaded data into provider props). Updates made with `produce` before SSR are
-live updates, not a replacement for constructor data. Non-state fields used by a
-selector must also have matching initial values. Selectors must be pure synchronous
-reads, and derived object/array getters should use `@memo`, as for client rendering.
-Use one store instance per server request; the library does not serialize data or
-isolate a global mutable store across requests.
+`createReactStore` captures the complete constructed store before rendering children.
+For externally preloaded stores, finish initialization before mounting the provider.
+If initialization differs between server and browser, pass the server's captured data:
 
+```tsx
+// Server: one store per request; await any preloading first.
+const store = new MyStore(props);
+await store.load();
+const snapshot = store.captureSnapshot();
+// Transfer snapshot using your framework's safe serialization mechanism.
+<StoreProvider initialProps={props} snapshot={snapshot}>...</StoreProvider>
+```
 
-SSR limitation under review: `initialState` here means the value passed to the
-**BaseStore super constructor**, not the state at the end of a derived constructor.
-Legal initialization with `produce` in a subclass constructor or after construction
-is currently omitted from SSR. Preloading withQuery before SSR also still renders
-Idle. This is an observable change from the previous live-read server behavior;
-it must not be described as fully compatible. The current fix supports matching
-constructor seeds and client-loaded queries (the Nexus usage), not arbitrary SSR
-bootstrap sequences. Mutable fields/closures outside state are not snapshotted;
-selectors must remain synchronous pure reads. An explicit, request-scoped bootstrap
-snapshot contract would be needed to support those initialization patterns without
-capturing an already-updated store during delayed hydration.
+The provider applies `snapshot` once before children, to both live state and the
+hydration read view. Middleware child stores (including withQuery) participate in
+capture/restore, in deterministic construction order. Transfer settled query data,
+not an in-flight Promise. Only transmit data supported by your serializer; Zenith
+does not encode errors, Dates, Maps, functions, or arbitrary instance fields.
 
-`tests/ssr-contract.spec.tsx` uses real React `renderToString` to record these limits
-alongside provider props, instance separation, memo and method behavior.
-`tests/hydration-fixture.tsx` is the real SSR + hydrateRoot/Suspense browser fixture;
-its client gate delays the consumer's *first* hook execution until an outer effect
-has updated both the store and query. The function-only scope tests are separate.
+For **bare `useStoreSelector`** roots, call `captureSnapshot()` after all initialization
+and before `hydrateRoot`/background updates, or call `hydrateSnapshot(serverSnapshot)`
+on the client before mounting. This explicit boundary is necessary if a consumer's
+first hook can be delayed: no hook can infer data that was overwritten before it ran.
+Without explicit bootstrap, bare SSR reads current prepared state and legacy client
+reads remain live; that mode alone cannot guarantee delayed hydration consistency.
+The provider uses an existing explicit capture when present; call `captureSnapshot()`
+again if you intentionally prepare new data before starting a new root.
+
+Stores that start browser-only I/O in their constructor must capture **after all
+synchronous initialization, before starting that I/O**, identically on both ends,
+or use the transferred `snapshot` prop. Do not capture in the base constructor or
+at a late browser hook. SSR and hydration MUST receive the same initial data.
+
+Selectors stay pure and synchronous. State getters and read methods use captured
+immutable references during `getServerSnapshot`, while normal subscriptions read
+live state. `@memo` has separate snapshot/live caches; query snapshot reads preserve
+preloaded results without fetching or invalidating dependencies. Arbitrary closures,
+mutable non-state fields and async selectors are not reconstructed: the host must
+keep those consistent separately. Store instances are request/root scoped; do not
+share a mutable global store across users or reuse one for concurrent SSR requests.
+
+`tests/ssr-contract.spec.tsx` invokes React SSR for constructor/pre-render/query
+initialization, providers, independent instances, memo and methods. The browser
+fixture uses real `renderToString` + `hydrateRoot` + Suspense, transferring nonempty
+state/query seeds before an outer effect updates both ahead of the first late hook.
