@@ -265,3 +265,22 @@ selector must also have matching initial values. Selectors must be pure synchron
 reads, and derived object/array getters should use `@memo`, as for client rendering.
 Use one store instance per server request; the library does not serialize data or
 isolate a global mutable store across requests.
+
+
+SSR limitation under review: `initialState` here means the value passed to the
+**BaseStore super constructor**, not the state at the end of a derived constructor.
+Legal initialization with `produce` in a subclass constructor or after construction
+is currently omitted from SSR. Preloading withQuery before SSR also still renders
+Idle. This is an observable change from the previous live-read server behavior;
+it must not be described as fully compatible. The current fix supports matching
+constructor seeds and client-loaded queries (the Nexus usage), not arbitrary SSR
+bootstrap sequences. Mutable fields/closures outside state are not snapshotted;
+selectors must remain synchronous pure reads. An explicit, request-scoped bootstrap
+snapshot contract would be needed to support those initialization patterns without
+capturing an already-updated store during delayed hydration.
+
+`tests/ssr-contract.spec.tsx` uses real React `renderToString` to record these limits
+alongside provider props, instance separation, memo and method behavior.
+`tests/hydration-fixture.tsx` is the real SSR + hydrateRoot/Suspense browser fixture;
+its client gate delays the consumer's *first* hook execution until an outer effect
+has updated both the store and query. The function-only scope tests are separate.

@@ -15,7 +15,7 @@ export class HydrationStore extends BaseStore<{ count: number }> {
 }
 
 /** Server renders content; browser defers this boundary BEFORE its first selector runs. */
-export function fixture(store: HydrationStore, gate?: { ready: boolean; promise: Promise<void> }, onFirstRead?: () => void) {
+export function fixture(store: HydrationStore, gate?: { ready: boolean; promise: Promise<void> }, onFirstRead?: () => void, onValue?: (value: HydrationStore["view"]) => void) {
   function EarlyUpdate() {
     useEffect(() => {
       store.increment();
@@ -27,6 +27,7 @@ export function fixture(store: HydrationStore, gate?: { ready: boolean; promise:
     if (gate && !gate.ready) throw gate.promise;
     onFirstRead?.();
     const value = useStoreSelector(store, s => s.view);
+    onValue?.(value);
     const action = useStoreSelector(store, s => s.increment);
     return <button id="value" onClick={action}>{value.count}|{value.doubled}|{value.data.join(',')}</button>;
   }
