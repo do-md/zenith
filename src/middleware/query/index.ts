@@ -234,6 +234,17 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
             } as QueryRef;
         }
 
+        // Disabled means no automatic fetching, not discarding preloaded/restored
+        // data. Keep the live ref in sync even before its first enabled read.
+        const liveRef = (key: string): QueryRef => {
+            const state = queryStore.state.queryState[key] ?? idleState;
+            const ref = queryRefs[key];
+            if (ref.state !== state.state || ref.data !== state.data || ref.error !== state.error) {
+                queryRefs[key] = { ...state, __querySymbol: ref.__querySymbol };
+            }
+            return queryRefs[key];
+        };
+
         // Cache immutable snapshot query states separately from mutable live refs.
         const serverRefs = new Map<string, WeakMap<APIState, QueryRef>>();
 
@@ -265,11 +276,10 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
                     deps = () => [],
                 } = config;
                 const key = prop;
-                const querySymbol = target[prop].__querySymbol;
 
                 // 检查是否启用
                 if (!enabled.call(store, store)) {
-                    return target[prop];
+                    return liveRef(prop);
                 }
 
                 let cacheMap = queryCache.get(store);
@@ -321,22 +331,7 @@ export function withQuery<T extends object>(store: ZenithStore<T>) {
                     }
                 }
 
-                // ✅ 关键修复：直接返回 queryStore 中的状态，保持引用稳定
-                const currentState = queryStore.state.queryState[key];
-
-                // 只在状态实际变化时更新 target
-                if (
-                    target[prop].state !== currentState.state ||
-                    target[prop].data !== currentState.data ||
-                    target[prop].error !== currentState.error
-                ) {
-                    target[prop] = {
-                        ...currentState,
-                        __querySymbol: querySymbol,
-                    } as QueryRef;
-                }
-
-                return target[prop];
+                return liveRef(prop);
             },
         }) as QueryRefs<TQueries>;
     };

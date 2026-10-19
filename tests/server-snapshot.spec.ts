@@ -88,4 +88,22 @@ describe('SSR read scope', () => {
     expect(readServerSnapshot(() => cr.a.data)).toEqual(['seed', 'server']);
   });
 
+  it('retains restored disabled query data in both hydration and live reads without fetching', async () => {
+    const a = new Counter(); const aq = withQuery(a);
+    const ar = aq.define({ value: { fetcher: async () => ['prepared'], enabled: () => false } });
+    await aq.ensure(ar.value);
+    const b = new Counter(); const bq = withQuery(b); let calls = 0;
+    const br = bq.define({ value: { fetcher: async () => { calls++; return ['wrong']; }, enabled: () => false } });
+    b.hydrateSnapshot(JSON.parse(JSON.stringify(a.captureSnapshot())));
+    const prepared = readServerSnapshot(() => br.value.data);
+    expect(prepared).toEqual(['prepared']);
+    expect(br.value.data).toBe(prepared);
+    const ref = br.value; expect(br.value).toBe(ref);
+    let notifications = 0; b.subscribe(() => { notifications++; });
+    bq.mutate(br.value, data => { data.push('live'); });
+    expect(br.value.data).toEqual(['prepared', 'live']);
+    expect(readServerSnapshot(() => br.value.data)).toBe(prepared);
+    expect(notifications).toBe(1); expect(calls).toBe(0);
+  });
+
 });

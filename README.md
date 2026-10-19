@@ -291,7 +291,8 @@ at a late browser hook. SSR and hydration MUST receive the same initial data.
 Selectors stay pure and synchronous. State getters and read methods use captured
 immutable references during `getServerSnapshot`, while normal subscriptions read
 live state. `@memo` has separate snapshot/live caches; query snapshot reads preserve
-preloaded results without fetching or invalidating dependencies. Arbitrary closures,
+preloaded results without fetching or invalidating dependencies. Disabled queries
+still expose restored/current cached data; disabled only blocks automatic fetching. Arbitrary closures,
 mutable non-state fields and async selectors are not reconstructed: the host must
 keep those consistent separately. Store instances are request/root scoped; do not
 share a mutable global store across users or reuse one for concurrent SSR requests.

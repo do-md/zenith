@@ -66,7 +66,7 @@ describe('actual React SSR initialization contract', () => {
     const store = new Counter();
     let calls = 0;
     const qc = withQuery(store);
-    const refs = qc.define({ value: { fetcher: async () => { calls++; return 'server-loaded'; } } });
+    const refs = qc.define({ value: { fetcher: async () => { calls++; return 'server-loaded'; }, enabled: () => false } });
     await qc.ensure(refs.value);
     expect(refs.value.data).toBe('server-loaded');
     function Query() { return <span>{useStoreSelector(store, () => refs.value.data ?? 'idle')}</span>; }
