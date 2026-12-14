@@ -1,8 +1,7 @@
 // core
 export { BaseStore as ZenithStore } from './core/BaseStore';
 export { memo, createMemo } from './core/memo';
-export { watch, addEffect } from './core/effect';
-export type { WatchOptions } from './core/effect';
+export type { WatchOptions } from './core/BaseStore';
 
 // React
 export { useStoreSelector } from './react/useStoreSelector';

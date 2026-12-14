@@ -4,6 +4,11 @@ import type { Patch } from "immer";
 
 const MAX_NOTIFY_ROUNDS = 100;
 
+export interface WatchOptions {
+    /** Also run the callback once at registration, with `prev` undefined. */
+    immediate?: boolean;
+}
+
 export class BaseStore<T extends object> {
     // ===== Core State =====
     private _state: T;
@@ -91,6 +96,63 @@ export class BaseStore<T extends object> {
 
     public applyPatches(patches: Patch[]) {
         this._commit(applyPatches(this._state, patches) as T);
+    }
+
+    /**
+     * Run `callback` when the selected value changes (Object.is) — the non-React
+     * counterpart of `useStore`. Selectors receive the store, so they can depend
+     * on state, getters and `@memo` values alike. Returns the stop function.
+     *
+     * ```ts
+     * store.watch(s => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
+     * store.watch([s => s.visibleLines, s => s.state.theme], ([lines, theme], prev) => { ... });
+     * ```
+     *
+     * A single selector must return a stable reference for unchanged data (select
+     * a `@memo` getter, not `s => s.list.filter(...)`); to watch several values
+     * pass an array of selectors rather than building a tuple inside one.
+     */
+    public watch<V>(
+        selector: (store: this) => V,
+        callback: (value: V, prev: V | undefined) => void,
+        options?: WatchOptions,
+    ): () => void;
+    public watch<D extends readonly unknown[] | []>(
+        selectors: { readonly [K in keyof D]: (store: this) => D[K] },
+        callback: (values: D, prev: D | undefined) => void,
+        options?: WatchOptions,
+    ): () => void;
+    public watch(
+        selector: ((store: this) => unknown) | readonly ((store: this) => unknown)[],
+        callback: (value: any, prev: any) => void,
+        options?: WatchOptions,
+    ): () => void {
+        const single = typeof selector === "function";
+        // Always read the live store, not the state handed to the listener: an
+        // earlier listener may already have written a newer one.
+        const read = (): unknown[] =>
+            single ? [selector(this)] : selector.map((select) => select(this));
+        const fire = (next: unknown[], prev: unknown[] | undefined) =>
+            single ? callback(next[0], prev?.[0]) : callback(next, prev);
+
+        let active = true;
+        let values = read();
+        const unsubscribe = this.subscribe(() => {
+            if (!active) return;
+            const next = read();
+            if (next.every((value, i) => Object.is(value, values[i]))) return;
+            const prev = values;
+            // Record BEFORE running: a callback that writes to the store must not
+            // be re-entered for the change it is handling, and one that throws
+            // must not be re-run by every later, unrelated update.
+            values = next;
+            fire(next, prev);
+        });
+        if (options?.immediate) fire(values, undefined);
+        return () => {
+            active = false;
+            unsubscribe();
+        };
     }
 
     /** Run several writes and notify listeners ONCE at the end, with the state

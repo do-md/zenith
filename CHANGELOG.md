@@ -49,17 +49,34 @@ apps need no code change, but each item names something to look at.
 8. **`withHistory` + `withQuery` on one store:** query state changes no longer
    take an undo step.
 9. **`applyPatches` no longer notifies when nothing changed** (matches `produce`).
-10. **`addEffect` is deprecated** in favour of `watch`. Existing calls keep
-    working. Behaviour differences to check: the effect no longer re-enters
-    itself when it writes to the store, and after it throws it is not re-run by
-    unrelated updates.
+10. **`addEffect` is removed; use the `store.watch` method.** Every
+    `addEffect` call must be rewritten — selectors come first and receive the
+    store (not the state), the callback receives `(value, prev)`:
+
+    ```ts
+    // before
+    addEffect(store, () => sync(store.state.items), [(state) => state.items]);
+    // after
+    store.watch((s) => s.state.items, (items, prevItems) => sync(items));
+    // several values
+    store.watch([(s) => s.state.a, (s) => s.someGetter], ([a, g], prev) => { ... });
+    ```
+
+    Behaviour differences to check: the callback no longer re-enters itself
+    when it writes to the store, and after it throws it is not re-run by
+    unrelated updates. `watch` is now a method name on every store — rename
+    any method of your own called `watch`.
 11. **Tests running in Node:** nothing changes for reads — a query read still
     fetches. Tests that asserted `idle` for an enabled query under
     `readServerSnapshot`/SSR must expect `pending`.
 
+### Removed
+- `addEffect` (replaced by `store.watch`)
+
 ### Added
-- `watch(store, selector | selectors[], callback, { immediate })` — typed,
-  selectors receive the store (state, getters, `@memo` values)
+- `store.watch(selector | selectors[], callback, { immediate })` — typed,
+  selectors receive the store (state, getters, `@memo` values), callback
+  receives `(value, prev)`
 - `store.batch(fn)` — several synchronous writes, one notification
 - `withQuery`: `isRefreshing` on query refs; `keepPreviousData` query option
 - `StoreProvider` accepts an existing `store` and a server `snapshot`;
@@ -70,7 +87,7 @@ apps need no code change, but each item names something to look at.
 - `onListenerError` hook on the store
 - Dev-only error when a `useStore` selector returns a new reference on every
   call (the cause of React error #185), naming the selector
-- Test suites for notification, `watch`/`addEffect`, `withQuery`, `withHistory`
+- Test suites for notification, `watch`, `withQuery`, `withHistory`
   (`npm test`)
 
 ### Fixed
@@ -86,8 +103,6 @@ apps need no code change, but each item names something to look at.
   hook reads; disabled queries keep restored data
 - `withHistory`: an edit made shortly after undo could be merged into the step
   that had just been undone
-- `addEffect`: re-entered itself when the effect wrote to the store; a throwing
-  effect re-ran on every later update
 - One throwing subscriber prevented the remaining subscribers from running
 - SSR / delayed hydration read a consistent initial store snapshot
 - Build: `dist/middleware` inlined a second, stale copy of the store class;

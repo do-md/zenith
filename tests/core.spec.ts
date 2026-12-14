@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enablePatches } from 'immer';
 import { BaseStore } from '../src/core/BaseStore';
-import { addEffect, watch } from '../src/core/effect';
 import { memo } from '../src/core/memo';
 
 type S = { a: number; b: number; list: number[] };
@@ -75,10 +74,10 @@ describe('notification', () => {
   });
 });
 
-describe('watch', () => {
-  it('single selector: typed value and previous value, immediate, cleanup', () => {
+describe('store.watch', () => {
+  it('single selector: typed value and previous value, immediate, stop', () => {
     const store = new Store(); const calls: Array<[number, number | undefined]> = [];
-    const stop = watch(store, s => s.state.a, (a, prev) => { calls.push([a, prev]); }, { immediate: true });
+    const stop = store.watch(s => s.state.a, (a, prev) => { calls.push([a, prev]); }, { immediate: true });
     store.setB(1);                                   // unrelated → no call
     store.setA(2);
     stop(); store.setA(3);
@@ -87,68 +86,40 @@ describe('watch', () => {
 
   it('several selectors: one callback with a tuple; getters and @memo are selectable', () => {
     const store = new Store(); const calls: unknown[] = [];
-    watch(store, [s => s.evens, s => s.state.a], ([evens, a], prev) => { calls.push([evens, a, prev?.[1]]); });
+    store.watch([s => s.evens, s => s.state.a], ([evens, a], prev) => { calls.push([evens, a, prev?.[1]]); });
     store.setB(9);                                   // neither changes (memo stays stable)
     store.setA(1);
     store.produce(d => { d.list.push(4); });
     expect(calls).toEqual([[[2], 1, 0], [[2, 4], 1, 1]]);
   });
 
-  it('is not re-entered by its own writes and is not re-run after throwing', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('is not re-entered when the callback itself writes to the store', () => {
     const store = new Store(); let runs = 0;
-    watch(store, s => s.state.a, () => { runs++; store.setB(store.state.b + 1); throw new Error('engine'); });
-    store.setA(1); store.setB(50);
-    expect(runs).toBe(1);
-  });
-});
-
-describe('addEffect (deprecated, still supported)', () => {
-  it('is not re-entered when the effect itself writes to the store', () => {
-    const store = new Store(); let runs = 0;
-    addEffect(store, () => { runs++; store.setB(store.state.b + 1); }, [s => s.a]);
+    store.watch(s => s.state.a, () => { runs++; store.setB(store.state.b + 1); });
     store.setA(1);
     expect(runs).toBe(1);
     expect(store.state.b).toBe(1);
   });
 
-  it('does not miss or repeat updates when an earlier effect writes the watched value', () => {
+  it('does not miss or repeat updates when an earlier watcher writes the watched value', () => {
     const store = new Store(); const seen: number[] = [];
-    addEffect(store, () => { store.setB(10); }, [s => s.a]);
-    addEffect(store, ([b]) => { seen.push(b); }, [s => s.b]);
+    store.watch(s => s.state.a, () => { store.setB(10); });
+    store.watch(s => s.state.b, (b) => { seen.push(b); });
     store.setA(1);
     expect(seen).toEqual([10]);
     store.setB(11);
     expect(seen).toEqual([10, 11]);
   });
 
-  it('a throwing effect is not re-run by unrelated updates and does not break others', () => {
+  it('a throwing callback is not re-run by unrelated updates and does not break others', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = new Store(); let runs = 0; const other = vi.fn();
-    addEffect(store, () => { runs++; throw new Error('engine'); }, [s => s.a]);
-    addEffect(store, other, [s => s.a]);
+    store.watch(s => s.state.a, () => { runs++; throw new Error('engine'); });
+    store.watch(s => s.state.a, other);
     expect(() => store.setA(1)).not.toThrow();
     store.setB(5);
     expect(runs).toBe(1);
     expect(other).toHaveBeenCalledTimes(1);
-  });
-
-  it('passes new and previous values; immediate runs once up front', () => {
-    const store = new Store(); const calls: unknown[] = [];
-    const stop = addEffect(store, (values, prev) => { calls.push([values, prev]); },
-      [s => s.a, s => s.b], { immediate: true });
-    store.setA(2);
-    expect(calls).toEqual([[[0, 0], undefined], [[2, 0], [0, 0]]]);
-    stop(); store.setA(3);
-    expect(calls).toHaveLength(2);
-  });
-
-  it('selectors can read getters / @memo values through the store argument', () => {
-    const store = new Store(); const seen: number[][] = [];
-    addEffect(store, ([evens]) => { seen.push(evens); }, [(_state, s) => s.evens]);
-    store.setA(1);                                   // list untouched → memo stable → no run
-    store.produce(d => { d.list.push(4); });
-    expect(seen).toEqual([[2, 4]]);
   });
 });
 

@@ -20,6 +20,8 @@ class MyStore extends ZenithStore<State> {
     }
   ): void;
 
+  watch<V>(selector: (store: this) => V, callback: (value: V, prev: V | undefined) => void, options?: { immediate?: boolean }): () => void;
+
   batch<R>(fn: () => R): R; // 多次写入只通知一次
 
   subscribe(listener: (newState: State, prevState: State) => void): () => void;
@@ -321,19 +323,16 @@ class MyStore extends ZenithStore<State> {
 
 ## 工具函数
 
-### watch
+### store.watch
 
 在 React 之外响应状态变化（如把 store 同步到 three.js 场景），是 `useStore` 的非 React 对应物。
 
 ```typescript
-import { watch } from "@do-md/zenith";
-
-const stop = watch(store, selector, callback, options?);
+const stop = store.watch(selector, callback, options?);
 ```
 
 **参数：**
 
-- `store`: Store 实例
 - `selector`: `(store) => value`，或这样的函数组成的数组。参数是 store 本身，state、getter、`@memo` 派生值都能选
 - `callback(value, prev)`: 选中的值变化（`Object.is`）时调用，类型由 selector 推导。传数组时 `value` / `prev` 是对应的元组；`immediate` 的那次调用 `prev` 为 `undefined`
 - `options.immediate`: 注册时立即执行一次（默认 `false`）
@@ -342,11 +341,10 @@ const stop = watch(store, selector, callback, options?);
 
 ```typescript
 // 单个值
-watch(store, (s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
+store.watch((s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
 
 // 多个值，一个回调
-const stop = watch(
-  store,
+const stop = store.watch(
   [(s) => s.visibleLines, (s) => s.state.theme],
   ([lines, theme], prev) => scene.sync(lines, theme, prev?.[0]),
   { immediate: true }
@@ -363,7 +361,6 @@ stop();
 - selector 读取的总是 store 的最新状态。
 - 回调抛错不会中断其他监听，也不会抛给调用 action 的代码，见下方「通知语义」。
 
-> `addEffect(store, effect, selectors)` 已弃用，仍可用，行为保证与 `watch` 相同；它的 selector 参数是 `(state, store)`，回调的值类型是 `any[]`。新代码请用 `watch`。
 
 ### 通知语义与 batch
 

@@ -20,6 +20,8 @@ class MyStore extends ZenithStore<State> {
     }
   ): void;
 
+  watch<V>(selector: (store: this) => V, callback: (value: V, prev: V | undefined) => void, options?: { immediate?: boolean }): () => void;
+
   batch<R>(fn: () => R): R; // several writes, one notification
 
   subscribe(listener: (newState: State, prevState: State) => void): () => void;
@@ -291,19 +293,16 @@ class MyStore extends ZenithStore<State> {
 
 ## Utility Functions
 
-### watch
+### store.watch
 
 React to state changes outside React (e.g. syncing a store into a three.js scene) — the non-React counterpart of `useStore`.
 
 ```typescript
-import { watch } from "@do-md/zenith";
-
-const stop = watch(store, selector, callback, options?);
+const stop = store.watch(selector, callback, options?);
 ```
 
 **Parameters:**
 
-- `store`: Store instance
 - `selector`: `(store) => value`, or an array of such functions. It receives the store itself, so state, getters and `@memo` values are all selectable
 - `callback(value, prev)`: Called when the selected value changes (`Object.is`); types are inferred from the selector. With an array, `value` / `prev` are the matching tuples; on the `immediate` call `prev` is `undefined`
 - `options.immediate`: Also run once at registration (default `false`)
@@ -312,11 +311,10 @@ const stop = watch(store, selector, callback, options?);
 
 ```typescript
 // one value
-watch(store, (s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
+store.watch((s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
 
 // several values, one callback
-const stop = watch(
-  store,
+const stop = store.watch(
   [(s) => s.visibleLines, (s) => s.state.theme],
   ([lines, theme], prev) => scene.sync(lines, theme, prev?.[0]),
   { immediate: true }
@@ -333,7 +331,6 @@ stop();
 - Selectors always read the store's latest state.
 - A throwing callback neither stops the other listeners nor surfaces in the action that wrote the state — see below.
 
-> `addEffect(store, effect, selectors)` is deprecated but still works, with the same guarantees; its selectors receive `(state, store)` and its values are typed `any[]`. Use `watch` in new code.
 
 ### Notification semantics and batch
 
