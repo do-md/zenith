@@ -1,4 +1,5 @@
-import { enablePatches, Patch } from "immer";
+import { enablePatches } from "immer";
+import type { Patch } from "immer";
 import { BaseStore } from "../../core/BaseStore";
 
 interface History {
@@ -68,38 +69,39 @@ export function withHistory<T extends object>(store: BaseStore<T>, options: Hist
         }
     }
 
+    // 一步历史合并成一次 applyPatches：订阅者只被通知一次。
+    // 只屏蔽这次回放同步引发的写入（订阅者对撤销/重做的即时反应）——
+    // 不用时间窗：回放之后用户的新编辑必须进历史，否则重做会把它覆盖掉。
+    const applyStep = (patches: Patch[]) => {
+        const state = historyState;
+        state.preventPatches = true;
+        try {
+            store.applyPatches(patches);
+        } finally {
+            state.preventPatches = false;
+        }
+        // 回放后的下一次编辑是新的一步，不能并进刚被撤销/重做的那一步
+        state.last = undefined;
+    };
+
     const undo = () => {
-        const { debounceTime } = options;
         const state = historyState;
 
         if (state.cursor < 0) return;
         const history = state.list[state.cursor];
 
         if (history) {
-            history.inversePatches.forEach((inversePatches) => {
-                store.applyPatches(inversePatches);
-            });
-            state.preventPatches = true;
-            setTimeout(() => {
-                state.preventPatches = false;
-            }, debounceTime);
+            applyStep(history.inversePatches.flat());
             state.cursor -= 1;
         }
     }
 
     const redo = () => {
-        const { debounceTime } = options;
         const state = historyState;
 
         const history = state.list[state.cursor + 1];
         if (history) {
-            history.patches.forEach((patches) => {
-                store.applyPatches(patches);
-            });
-            state.preventPatches = true;
-            setTimeout(() => {
-                state.preventPatches = false;
-            }, debounceTime);
+            applyStep(history.patches.flat());
             state.cursor += 1;
         }
     }

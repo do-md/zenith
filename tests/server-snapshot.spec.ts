@@ -56,7 +56,7 @@ describe('SSR read scope', () => {
     s.captureSnapshot();
     const initial = readServerSnapshot(() => refs.list);
     expect(calls).toBe(0);
-    expect(initial.state).toBe('idle');
+    expect(initial.state).toBe('pending');   // enabled, nothing fetched: what the client will show
     await q.ensure(refs.list);
     expect(refs.list.data).toEqual(['loaded']);
     expect(readServerSnapshot(() => refs.list)).toBe(initial);
@@ -68,6 +68,19 @@ describe('SSR read scope', () => {
     const cr = cq.define({ list: { fetcher: async () => ['wrong'] } });
     client.hydrateSnapshot(seed);
     expect(readServerSnapshot(() => cr.list.data)).toEqual(['loaded']);
+  });
+  it('reads a disabled, unfetched query as idle and never runs deps or fetcher', () => {
+    const s = new Counter(); let touched = 0;
+    const q = withQuery(s);
+    const refs = q.define({
+      off: { fetcher: async () => { touched++; return 1; }, enabled: () => false, deps: () => { touched++; return []; } },
+      on: { fetcher: async () => { touched++; return 1; }, deps: () => { touched++; return []; } },
+    });
+    s.captureSnapshot();
+    expect(readServerSnapshot(() => refs.off.state)).toBe('idle');
+    expect(readServerSnapshot(() => refs.on)).toMatchObject({ state: 'pending', data: undefined, isRefreshing: false });
+    expect(readServerSnapshot(() => refs.on)).toBe(readServerSnapshot(() => refs.on));
+    expect(touched).toBe(0);
   });
   it('keeps distinct idle query refs and notifies after restoring a preloaded version', async () => {
     const source = new Counter(); const sq = withQuery(source);
