@@ -30,16 +30,21 @@ export function createMemo<T extends BaseStore<any>>() {
  * }
  * ```
  */
-export function memo<T extends BaseStore<any>>(getDeps: (self: T) => any[]) {
-  return function (
-    target: any,
-    propertyKey: string,
-    descriptor: PropertyDescriptor,
-  ): void {
-    const originalGetter = descriptor.get;
-    if (!originalGetter) throw new Error("@memo can only be used on getters");
+type MemoDecorator = {
+  /** Legacy decorators (`experimentalDecorators: true`) */
+  (target: any, propertyKey: string, descriptor: PropertyDescriptor): void;
+  /** TC39 standard decorators */
+  <This, V>(
+    getter: (this: This) => V,
+    context: ClassGetterDecoratorContext<This, V>,
+  ): (this: This) => V;
+};
 
-    descriptor.get = function () {
+export function memo<T extends BaseStore<any>>(
+  getDeps: (self: T) => any[],
+): MemoDecorator {
+  const wrap = (originalGetter: () => any, propertyKey: string) =>
+    function (this: any) {
       const store = this as T;
       const cache = isReadingServerSnapshot() ? serverMemoCache : memoCache;
       let storeMap = cache.get(store);
@@ -67,5 +72,22 @@ export function memo<T extends BaseStore<any>>(getDeps: (self: T) => any[]) {
 
       return value;
     };
-  };
+
+  return function (
+    target: any,
+    keyOrContext: any,
+    descriptor?: PropertyDescriptor,
+  ): any {
+    // TC39 standard decorator: (getter, context)
+    if (keyOrContext && typeof keyOrContext === "object" && "kind" in keyOrContext) {
+      if (keyOrContext.kind !== "getter") {
+        throw new Error("@memo can only be used on getters");
+      }
+      return wrap(target, String(keyOrContext.name));
+    }
+
+    const originalGetter = descriptor?.get;
+    if (!originalGetter) throw new Error("@memo can only be used on getters");
+    descriptor!.get = wrap(originalGetter, keyOrContext);
+  } as MemoDecorator;
 }

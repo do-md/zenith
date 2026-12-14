@@ -1,5 +1,5 @@
 import { BaseStore } from '../../core/BaseStore';
-import { Patch } from 'immer';
+import type { Patch } from 'immer';
 
 // Redux DevTools Extension interface
 interface ReduxDevtoolsExtension {
@@ -137,18 +137,11 @@ export function devtools<T extends object>(
                 case 'JUMP_TO_STATE':
                 case 'JUMP_TO_ACTION':
                     // Update store state directly for time travel
-                    (store as any)._state = JSON.parse(message.state);
-                    // Notify subscribers
-                    (store as any)._listeners.forEach((listener: any) => {
-                        listener(store.state, store.state);
-                    });
+                    (store as any)._commit(JSON.parse(message.state));
                     break;
                 case 'RESET':
                     // Reset to initial state
-                    (store as any)._state = store.initialState;
-                    (store as any)._listeners.forEach((listener: any) => {
-                        listener(store.state, store.state);
-                    });
+                    (store as any)._commit(store.initialState);
                     connection.init(store.state);
                     break;
                 case 'COMMIT':
