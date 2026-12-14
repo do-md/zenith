@@ -1,6 +1,6 @@
 {
   "name": "@do-md/zenith",
-  "version": "2.0.3",
+  "version": "3.0.0",
   "description": "Engineering-grade React state management powered by Immer",
   "type": "module",
   "sideEffects": false,
@@ -25,6 +25,7 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run --config tests/vitest.config.ts",
     "dev": "vite build --watch"
   },
   "keywords": [
@@ -57,9 +58,14 @@
   },
   "devDependencies": {
     "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.3.0",
+    "immer": "^10.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
     "vite": "^6.0.3",
-    "vite-plugin-dts": "^4.3.0"
+    "vite-plugin-dts": "^4.3.0",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",

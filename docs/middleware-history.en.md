@@ -83,6 +83,10 @@ interface HistoryMethods {
 
 **Note:** `withHistory` enhances `store.produce` to support history options (like `disableRecord`).
 
+> **Limitation: unrecorded changes must not restructure arrays.** History is stored as Immer patches addressed by path (array index). If a `disableRecord` write inserts or removes array items between two recorded steps (e.g. polled data unshifted into a list), the earlier step's inverse patches still point at the old indices and undo will modify a different item. Keep such collections keyed by id (`Record<id, Item>` plus a separate order), or record the structural change too.
+>
+> Undo / redo apply a whole history step in a single `applyPatches`, so subscribers are notified once. Writes made synchronously by subscribers during the replay are not recorded; once it returns, every later write (including asynchronous ones from React effects) is recorded normally and, like any new edit, discards the redo stack — mark writes that should not do that with `disableRecord`.
+
 ## Smart History Merging
 
 ### 1. Auto-Debounce Merging

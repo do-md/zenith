@@ -16,8 +16,11 @@ class MyStore extends ZenithStore<State> {
     options?: {
       patchCallback?: (patches: Patch[], inversePatches: Patch[]) => void;
       actionName?: string;
+      disableRecord?: boolean; // 配合 withHistory：本次不记历史
     }
   ): void;
+
+  batch<R>(fn: () => R): R; // 多次写入只通知一次
 
   subscribe(listener: (newState: State, prevState: State) => void): () => void;
 
@@ -318,39 +321,80 @@ class MyStore extends ZenithStore<State> {
 
 ## 工具函数
 
-### addEffect
+### watch
 
-添加副作用（非 React 环境）。
+在 React 之外响应状态变化（如把 store 同步到 three.js 场景），是 `useStore` 的非 React 对应物。
 
 ```typescript
-import { addEffect } from "@do-md/zenith";
+import { watch } from "@do-md/zenith";
 
-const cleanup = addEffect(store, effect, deps);
+const stop = watch(store, selector, callback, options?);
 ```
 
 **参数：**
 
 - `store`: Store 实例
-- `effect`: 副作用函数
-- `deps`: 依赖获取函数数组
+- `selector`: `(store) => value`，或这样的函数组成的数组。参数是 store 本身，state、getter、`@memo` 派生值都能选
+- `callback(value, prev)`: 选中的值变化（`Object.is`）时调用，类型由 selector 推导。传数组时 `value` / `prev` 是对应的元组；`immediate` 的那次调用 `prev` 为 `undefined`
+- `options.immediate`: 注册时立即执行一次（默认 `false`）
 
 **示例：**
 
 ```typescript
-const store = new MyStore();
+// 单个值
+watch(store, (s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
 
-// 监听状态变化
-const cleanup = addEffect(
+// 多个值，一个回调
+const stop = watch(
   store,
-  () => {
-    console.log("Count changed:", store.state.count);
-  },
-  [(state) => state.count]
+  [(s) => s.visibleLines, (s) => s.state.theme],
+  ([lines, theme], prev) => scene.sync(lines, theme, prev?.[0]),
+  { immediate: true }
 );
 
-// 清理
-cleanup();
+stop();
 ```
+
+**注意：** 单个 selector 对未变化的数据必须返回同一个引用——选 `@memo` getter，不要写 `(s) => s.list.filter(...)`；要监听多个值就传 selector 数组，不要在一个 selector 里拼元组。
+
+**行为保证：**
+
+- 先记录新值、再执行回调：回调里写 store 不会重入自身；回调抛错后也不会被之后无关的更新反复触发。
+- selector 读取的总是 store 的最新状态。
+- 回调抛错不会中断其他监听，也不会抛给调用 action 的代码，见下方「通知语义」。
+
+> `addEffect(store, effect, selectors)` 已弃用，仍可用，行为保证与 `watch` 相同；它的 selector 参数是 `(state, store)`，回调的值类型是 `any[]`。新代码请用 `watch`。
+
+### 通知语义与 batch
+
+- **状态没变不通知**：`produce` 空操作、`applyPatches` 空补丁都不会触发监听。
+- **监听互相隔离**：某个监听抛错时，错误交给 `onListenerError`（默认调用全局 `reportError`，即进入 `window.onerror` 和错误监控；没有该 API 的环境如 Node 则 `console.error`；可在子类里覆盖），其余监听照常执行，action 调用方不受影响。
+- **按顺序送达**：监听在通知过程中又写了 store 时，`store.state` 立即更新，但这次变更排到本轮所有监听执行完之后再通知，不会重入，也不会出现「先收到新状态、后收到旧状态」。连续 100 轮仍在写会被判定为死循环并中止。
+- **`store.batch(fn)`**：`fn` 里的多次写入只在结束时通知一次，`prevState` 是 batch 开始前的状态。只对同步代码有效（`await` 之后的写入各自通知），可嵌套。
+
+```typescript
+moveAll(dx: number) {
+  this.batch(() => {
+    this.moveNodes(dx);   // 各自调用 produce
+    this.moveEdges(dx);
+  });                      // 订阅者只收到一次通知
+}
+```
+
+### withQuery 行为说明
+
+- **deps 变化**：进行中的旧请求立即作废（结果无论成功失败都不再写入），并按新 deps 重新请求。旧 `data` 属于另一组参数，默认清空（表现为首次加载）；想在新数据返回前继续展示旧数据，给该 query 设 `keepPreviousData: true`。
+- **`refetch` / `invalidate` / `stale`**：同样会作废进行中的请求，所以「写入后刷新」不会复用写入前发出的请求。
+- **`isRefreshing`**：`state` 在首次加载和后台刷新时都是 `pending`；`isRefreshing` 为 `true` 表示正在请求且手上还有旧数据。首次加载 = `state === "pending" && !isRefreshing`。
+- **失败**：自动发起的请求失败只体现在 `state: "error"` / `error` 上，不产生未处理的 Promise 拒绝；`ensure` / `refetch` 返回的 Promise 照常 reject。
+- **`ensure`**：会先核对 deps；上次失败时会重新请求。
+- **服务端渲染**：通过 `useStore` / `useStoreSelector` 在服务端读取 query 不会发请求，读到的是快照里的状态：已预取的有数据；启用但未预取的为 `pending`（与客户端接下来的状态一致，服务端渲染出的是加载态）；未启用的为 `idle`。要服务端出数据，先 `await ensure(ref)` 再把 `captureSnapshot()` 的结果交给客户端的 `StoreProvider snapshot`。
+- **与 withHistory 同用**：请求状态的写入不进历史，不占撤销步骤。
+
+### Map / Set 与装饰器
+
+- state 里放 `Map` / `Set` 前，需在应用入口调用一次 Immer 的 `enableMapSet()`，否则写入时报错。
+- `@memo` 同时支持旧式装饰器（`experimentalDecorators: true`）和 TC39 标准装饰器。
 
 ---
 

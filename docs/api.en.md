@@ -16,8 +16,11 @@ class MyStore extends ZenithStore<State> {
     options?: {
       patchCallback?: (patches: Patch[], inversePatches: Patch[]) => void;
       actionName?: string;
+      disableRecord?: boolean; // with withHistory: do not record this write
     }
   ): void;
+
+  batch<R>(fn: () => R): R; // several writes, one notification
 
   subscribe(listener: (newState: State, prevState: State) => void): () => void;
 
@@ -288,37 +291,80 @@ class MyStore extends ZenithStore<State> {
 
 ## Utility Functions
 
-### addEffect
+### watch
 
-Add side effects (non-React environment).
+React to state changes outside React (e.g. syncing a store into a three.js scene) — the non-React counterpart of `useStore`.
 
 ```typescript
-import { addEffect } from "@do-md/zenith";
+import { watch } from "@do-md/zenith";
 
-const cleanup = addEffect(store, effect, deps);
+const stop = watch(store, selector, callback, options?);
 ```
 
 **Parameters:**
 
 - `store`: Store instance
-- `effect`: Effect function
-- `deps`: Dependency getter function array
+- `selector`: `(store) => value`, or an array of such functions. It receives the store itself, so state, getters and `@memo` values are all selectable
+- `callback(value, prev)`: Called when the selected value changes (`Object.is`); types are inferred from the selector. With an array, `value` / `prev` are the matching tuples; on the `immediate` call `prev` is `undefined`
+- `options.immediate`: Also run once at registration (default `false`)
 
 **Example:**
 
 ```typescript
-const store = new MyStore();
+// one value
+watch(store, (s) => s.state.selectedId, (id, prevId) => scene.highlight(id, prevId));
 
-const cleanup = addEffect(
+// several values, one callback
+const stop = watch(
   store,
-  () => {
-    console.log("Count changed:", store.state.count);
-  },
-  [(state) => state.count]
+  [(s) => s.visibleLines, (s) => s.state.theme],
+  ([lines, theme], prev) => scene.sync(lines, theme, prev?.[0]),
+  { immediate: true }
 );
 
-cleanup();
+stop();
 ```
+
+**Note:** a single selector must return the same reference for unchanged data — select a `@memo` getter, not `(s) => s.list.filter(...)`; to watch several values pass an array of selectors instead of building a tuple inside one.
+
+**Guarantees:**
+
+- New values are recorded before the callback runs: a callback that writes to the store is not re-entered, and one that throws is not re-triggered by later, unrelated updates.
+- Selectors always read the store's latest state.
+- A throwing callback neither stops the other listeners nor surfaces in the action that wrote the state — see below.
+
+> `addEffect(store, effect, selectors)` is deprecated but still works, with the same guarantees; its selectors receive `(state, store)` and its values are typed `any[]`. Use `watch` in new code.
+
+### Notification semantics and batch
+
+- **No change, no notification**: a no-op `produce` or an empty `applyPatches` does not call listeners.
+- **Listeners are isolated**: when one throws, the error goes to `onListenerError` (by default the global `reportError`, i.e. `window.onerror` and error monitoring; `console.error` where that API does not exist, such as Node; override it in a subclass), the rest still run, and the action caller is unaffected.
+- **In order**: when a listener writes to the store during a notification, `store.state` updates at once but that change is announced after every listener has seen the current one — no re-entrancy, never "new state, then old state". 100 consecutive rounds of writes are treated as a loop and stopped.
+- **`store.batch(fn)`**: all writes inside `fn` produce a single notification at the end, with the pre-batch state as `prevState`. Synchronous only (writes after an `await` notify on their own); nestable.
+
+```typescript
+moveAll(dx: number) {
+  this.batch(() => {
+    this.moveNodes(dx);   // each calls produce
+    this.moveEdges(dx);
+  });                      // subscribers are notified once
+}
+```
+
+### withQuery behaviour
+
+- **Deps change**: an in-flight request is superseded at once (its result, success or failure, is never written) and a new one starts for the new deps. The old `data` belongs to other parameters and is cleared by default (the query looks like a first load); set `keepPreviousData: true` on the query to keep showing it until the new data arrives.
+- **`refetch` / `invalidate` / `stale`** also supersede an in-flight request, so "refresh after a write" never reuses a request sent before the write.
+- **`isRefreshing`**: `state` is `pending` for both a first load and a background refresh; `isRefreshing` is `true` when a request is in flight and earlier data is still available. First load = `state === "pending" && !isRefreshing`.
+- **Failures**: a failed automatic request only shows up as `state: "error"` / `error`, with no unhandled promise rejection; promises returned by `ensure` / `refetch` still reject.
+- **`ensure`** checks deps first, and re-requests after a previous failure.
+- **SSR**: reading a query on the server through `useStore` / `useStoreSelector` does not fetch; it reads the snapshot: preloaded queries have their data; enabled but not preloaded ones read `pending` (what the client is about to show, so the server renders the loading state); disabled ones read `idle`. To render data on the server, `await ensure(ref)` and hand `captureSnapshot()` to the client's `StoreProvider snapshot`.
+- **With withHistory**: query state writes are not recorded and take no undo step.
+
+### Map / Set and decorators
+
+- Call Immer's `enableMapSet()` once at app start before putting a `Map` / `Set` in state; writes throw otherwise.
+- `@memo` works with both legacy decorators (`experimentalDecorators: true`) and TC39 standard decorators.
 
 ---
 
